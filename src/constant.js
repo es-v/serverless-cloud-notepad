@@ -1,17 +1,10 @@
-// static CDN
-export const CDN_PREFIX = '//gcore.jsdelivr.net/gh/s0urcelab/serverless-cloud-notepad@master/static'
+export const CDN_PREFIX = '/assets'
 
-// server side salt
-export const SALT = SCN_SALT
-// server side secret
-export const SECRET = SCN_SECRET
-
-// supported language
 export const SUPPORTED_LANG = {
     'en': {
         setPW: 'Set Password',
         changePW: 'Change Password',
-        share: 'Share',
+        readLink: 'Read link',
         lastModified: 'Last Modified',
         copy: 'Copy',
         emptyPH: 'There are many like it, but this one is mine...',
@@ -21,7 +14,7 @@ export const SUPPORTED_LANG = {
     'zh': {
         setPW: '设置密码',
         changePW: '修改密码',
-        share: '分享',
+        readLink: '只读链接',
         lastModified: '上次保存',
         copy: '复制',
         emptyPH: '看来你是第一个到这儿的人，写点什么吧...',

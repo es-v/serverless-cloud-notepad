@@ -358,3 +358,26 @@ textarea:focus {
 .modal-body>input:hover {
     border-color: #3a86ffd4;
 }
+
+#share-link {
+    border: 0;
+    background: transparent;
+    color: #326cca;
+    cursor: pointer;
+    padding: 4px;
+}
+
+body[data-view="share"] #preview-md {
+    overflow-wrap: anywhere;
+    line-height: 1.65;
+    padding: 0 12px;
+}
+
+#preview-md img { max-width: 100%; }
+#preview-md pre, #preview-md table { display: block; overflow-x: auto; }
+#preview-md pre, #preview-md :not(pre) > code { background: #f2f4f7; border-radius: 4px; padding: 2px 5px; }
+#preview-md pre { padding: 14px; white-space: pre; }
+#preview-md table { border-collapse: collapse; }
+#preview-md th, #preview-md td { padding: 6px 12px; border: 1px solid #dcdde1; }
+#preview-md blockquote { margin-left: 0; padding-left: 14px; border-left: 4px solid #ccd4de; color: #586575; }
+#preview-md > :first-child { margin-top: 0; }

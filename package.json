@@ -3,19 +3,17 @@
   "version": "1.0.0",
   "author": "s0urce",
   "license": "MIT",
-  "devDependencies": {
-    "wrangler": "2.0.5"
-  },
   "private": true,
+  "type": "module",
   "scripts": {
-    "start": "wrangler dev",
-    "publish": "wrangler publish"
+    "start": "wrangler dev --local",
+    "test": "node --test",
+    "build": "node build-assets.js"
   },
-  "dependencies": {
-    "@tsndr/cloudflare-worker-jwt": "^1.1.7",
-    "cookie": "^0.5.0",
-    "dayjs": "^1.11.2",
-    "itty-router": "^2.6.1",
-    "js-cookie": "^3.0.1"
+  "devDependencies": {
+    "dayjs": "1.11.23",
+    "dompurify": "3.5.2",
+    "marked": "18.4.4",
+    "wrangler": "4.177.0"
   }
 }

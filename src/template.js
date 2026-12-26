@@ -9,20 +9,21 @@ import utc from 'dayjs/plugin/utc.js'
 dayjs.extend(utc)
 dayjs.extend(relativeTime)
 
-const SWITCHER = (text, open, className = '') => `
+const SWITCHER = (text, open, className = '', disabled = false) => `
 <span class="opt-desc">${text}</span>
 <label class="opt-switcher ${className}">
-  <input type="checkbox" ${open ? 'checked' : ''}>
+  <input type="checkbox" aria-label="${text}" ${disabled ? 'disabled' : ''} ${open ? 'checked' : ''}>
   <span class="slider round"></span>
 </label>
 `
-const FOOTER = ({ lang, isEdit, updateAt, pw, mode }) => `
+const FOOTER = ({ lang, isEdit, updateAt, pw, mode, share }) => `
     <div class="footer">
         ${isEdit ? `
             <div class="opt">
                 <a href="/list" style="color:#326cca;margin-right:10px">${lang === 'zh' ? '列表' : 'List'}</a>
                 <button class="opt-button opt-pw">${pw ? SUPPORTED_LANG[lang].changePW : SUPPORTED_LANG[lang].setPW}</button>
                 ${SWITCHER('Markdown', mode === 'md', 'opt-mode')}
+                ${SWITCHER(lang === 'zh' ? '分享' : 'Share', !!pw || share === true, 'opt-share', !!pw)}
                 <button id="share-link">${SUPPORTED_LANG[lang].readLink}</button>
             </div>
             ` : ''
@@ -73,7 +74,7 @@ ${escapeHTML(content)}</textarea>
             </div>
         </div>
     </div>
-    <style>@media(max-width:650px){.footer{padding:0 8px;flex-wrap:wrap;height:auto;gap:5px}.github-link,.last-modified{display:none}.opt-desc{margin-left:6px}.note-container{padding:18px 14px 0}}</style>
+    <style>@media(max-width:650px){.footer{padding:0 8px;flex-wrap:wrap;height:auto;gap:5px}.opt{flex-wrap:wrap;row-gap:5px}.github-link,.last-modified{display:none}.opt-desc{margin-left:6px}.note-container{padding:18px 14px 0}}</style>
     <div id="loading"></div>
     ${isEdit ? MODAL(lang) : ''}
     ${FOOTER({ ...ext, isEdit, lang })}
@@ -115,8 +116,8 @@ export function List({ keys, list_complete, cursor }) {
     const rows = keys.map(({ name, metadata }) => {
         const time = metadata?.updateAt
         const url = '/' + name.replace(/[\\/?#]/g, encodeURIComponent)
-        return `<tr><td><a href="${escapeHTML(url)}">${escapeHTML(titleOf(name))}</a></td>
-            <td><a href="/share${escapeHTML(url)}.md" target="_blank" rel="noopener">${metadata?.pw ? '凭密码阅读' : '公开阅读'}</a></td>
+        return `<tr><td><a href="/edit${escapeHTML(url)}">${escapeHTML(titleOf(name))}</a></td>
+            <td><a href="${escapeHTML(url)}" target="_blank" rel="noopener">${metadata?.pw ? '凭密码阅读' : metadata?.share === true ? '公开阅读' : '仅管理员'}</a></td>
             <td>${time ? dayjs.unix(Number(time)).utcOffset(480).format('YYYY-MM-DD HH:mm:ss') : '—'}</td></tr>`
     })
     return panel('笔记列表', `<nav><strong>笔记列表</strong><input type="search" placeholder="搜索本页笔记">

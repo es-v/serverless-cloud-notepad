@@ -25,11 +25,13 @@ async function handle(request, env) {
     if (required.some(key => !env[key]?.trim() || env[key] === '<' + key + '>')) {
         return json(503, '请配置 ADMIN_PASSWORD、SCN_SECRET 和 SCN_SALT')
     }
-    // 只读页面和编辑页面分别解锁。访客只允许提交笔记密码。
-    const reader = route.match(/^\/share\/([^/]+)\.md(\/auth)?$/)
-    if (reader) {
-        const [, key, auth] = reader
-        if (key.length > 512 || post !== Boolean(auth)) return missing(lang)
+    const admin = session(request, env)
+    const loginRequired = () => post ? json(401, '请重新登录') : html(Login(), 401)
+    // 阅读入口直接使用原始键名，验证笔记密码的接口与编辑接口分离。
+    const reader = post ? route.match(/^\/_read\/([^/]+)\/auth$/) : route.match(/^\/([^/]+)\/?$/)
+    if (reader && reader[1] !== 'list') {
+        const key = reader[1]
+        if (key.length > 512 || key === 'robots.txt') return missing(lang)
         const limiter = post ? env.LOGIN_LIMIT : env.READ_LIMIT
         if (!(await limiter.limit({ key: ip })).success) return json(429, '访问过于频繁，请稍后再试')
         const input = post ? await request.json().catch(() => null) : null
@@ -40,13 +42,14 @@ async function handle(request, env) {
             const access = session(request, env, ['reader', key, metadata.pw])
             if (post) return unlock(access, input.passwd, metadata.pw, env, 3600)
             if (!access.valid) return html(NeedPasswd())
+        } else {
+            if (post) return invalid()
+            if (metadata?.share !== true && !admin.valid) return loginRequired()
         }
-        if (post) return json()
         return html(Share({ lang, title: titleOf(key), content: value, ext: metadata || {} }))
     }
-    if (!post && route.startsWith('/share/')) return missing(lang)
+    if (route.startsWith('/share/')) return missing(lang)
 
-    const admin = session(request, env)
     if (post && route === '/_admin/login') {
         if (!(await env.LOGIN_LIMIT.limit({ key: ip })).success) return json(429, '尝试过多，请稍后再试')
         const input = await request.json().catch(() => null)
@@ -55,7 +58,7 @@ async function handle(request, env) {
         }
         return json(0, null, admin.issue())
     }
-    if (!admin.valid) return post ? json(401, '请重新登录') : html(Login({ lang, title: 'Cloud Notepad' }), 401)
+    if (!admin.valid) return loginRequired()
     if (post && route === '/_admin/logout') {
         const res = json(0, null, admin.issue(0))
         res.headers.append('Set-Cookie', session(request, env, 'logout').issue(0))
@@ -63,16 +66,16 @@ async function handle(request, env) {
         return res
     }
     if (!post && route === '/') {
-        return new Response(null, { status: 302, headers: { Location: '/' + randomId().slice(0, 12) } })
+        return new Response(null, { status: 302, headers: { Location: '/edit/' + randomId().slice(0, 12) } })
     }
-    if (!post && route === '/list') {
+    if (!post && (route === '/list' || route === '/list/')) {
         const cursor = url.searchParams.get('cursor') || undefined
         const result = await env.NOTES.list({ limit: 100, cursor })
         return html(List(result))
     }
 
-    const match = route.match(/^\/([^/]+)(?:\/(auth|pw|setting|delete|export))?\/?$/)
-    if (!match || (!post && match[2]) || match[1] === 'list') return missing(lang)
+    const match = route.match(/^\/edit\/([^/]+)(?:\/(auth|pw|setting|delete|export))?\/?$/)
+    if (!match || (!post && match[2]) || ['list', 'robots.txt'].includes(match[1])) return missing(lang)
     const [, path, action] = match
     if (path.length > 512) return invalid()
     let data
@@ -85,7 +88,11 @@ async function handle(request, env) {
         } else {
             data = await request.json().catch(() => null)
             if (action === 'delete' && data?.confirm !== true) return invalid()
-            if (action === 'setting' && !['plain', 'md'].includes(data?.mode)) return invalid()
+            if (action === 'setting') {
+                const mode = ['plain', 'md'].includes(data?.mode)
+                const share = typeof data?.share === 'boolean'
+                if (mode === share) return invalid()
+            }
             if (action === 'auth' || action === 'pw') {
                 if (typeof data?.passwd !== 'string') return invalid()
                 if (!(await env.LOGIN_LIMIT.limit({ key: ip })).success) return json(429, '尝试过多')
@@ -102,7 +109,6 @@ async function handle(request, env) {
     if (!post) return html(Edit({ ...page, content: value, ext: meta }))
 
     // 只在下次正常写入时清理旧字段，不为迁移额外读写 KV。
-    delete meta.share
     delete meta.shareId
     delete meta.shareFormat
     const save = () => env.NOTES.put(path, value ?? '', { metadata: meta })
@@ -118,12 +124,21 @@ async function handle(request, env) {
             const pw = data.passwd ? saltPw(data.passwd, env) : undefined
             if (meta.pw !== pw) {
                 meta.pw = pw
+                // 设密时按密码分享，移除密码后恢复私有。
+                meta.share = Boolean(pw)
                 await save()
             }
             return json(0, null, session(request, env, ['note', path, pw]).issue(pw ? 604800 : 0))
         }
         case 'setting':
-            if (data.mode !== (meta.mode || 'plain')) {
+            if (typeof data.share === 'boolean') {
+                if (meta.pw) return json(409, '已设密的笔记自动凭密码分享')
+                if (data.share && !value?.trim()) return json(400, '请先保存笔记内容')
+                if (data.share !== (meta.share === true)) {
+                    meta.share = data.share
+                    await save()
+                }
+            } else if (data.mode !== (meta.mode || 'plain')) {
                 meta.mode = data.mode
                 await save()
             }

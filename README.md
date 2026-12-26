@@ -1,28 +1,40 @@
-# Serverless Cloud Notepad · Personal edition
+# Serverless Cloud Notepad · Personal edition v2.0.0
 
 [简体中文](README-zh_CN.md) · [Upstream project](https://github.com/s0urcelab/serverless-cloud-notepad) · [MIT license](LICENSE)
 
-This fork of [s0urcelab/serverless-cloud-notepad](https://github.com/s0urcelab/serverless-cloud-notepad) keeps the original editor and note URLs. One administrator manages the notes. Readers open a Markdown page without signing in as the administrator.
+This personal edition of [s0urcelab/serverless-cloud-notepad](https://github.com/s0urcelab/serverless-cloud-notepad) keeps the original editor and stores each note under its existing KV key. Open `/own` to read a note and `/edit/own` to edit it.
 
-> **Every saved note without a password is public.** This includes existing notes whose old sharing switch was off. Anyone who knows or guesses the name can read the note. Review existing notes before connecting a production namespace. For sensitive content, set a note password before typing.
+## What's changed since v1.0.0
 
-## Using the notebook
-
-| Path | Purpose | Access |
+| Feature | v1.0.0 | v2.0.0 |
 | --- | --- | --- |
-| `/` | Start a note at a random address | Administrator |
-| `/own` | Edit the note named `own` | Administrator and the note password if set |
-| `/list` | Find, open and export notes | Administrator |
-| `/share/own.md` | Read the rendered Markdown | Anyone, or readers with the note password |
+| Read a note | `/share/own.md` | `/own` |
+| Edit a note | `/own` | `/edit/own` |
+| New notes | Public by default | Administrator only by default |
+| Share without a password | Automatic | Turn on **Share** in the editor |
+| Remove a note password | The note becomes public | The note becomes private |
+| Note list | Public or password-protected links | Separate edit and read links showing who can read each note |
 
-Replace `own` with any single-segment note name. The read-only URL always appends `.md`, so `/file.md` becomes `/share/file.md.md`. Use **Read link** in the editor to copy it. The page displays HTML rendered from Markdown, with line breaks matching the editor preview. Unlocking the page grants read-only access for one hour.
+**Upgrading an existing notebook.** Update bookmarks and replace links you sent to readers. Old `/share/own.md` links return 404. The old editor URL now opens the Markdown reader. No KV migration is required. Existing notes with a password still require that password to read. Other notes are private unless their metadata explicitly sets `share` to `true`. Review the access column in `/list` after upgrading.
+
+## Reading and editing
+
+Sign in at `/` to start a note at a random edit URL, or open `/edit/own` to choose a name. Replace `own` with any single path segment except `list` and `robots.txt`. Use **Read link** to copy the reader URL. Copying the link leaves permissions unchanged.
+
+| Note state | Read at `/own` | Edit at `/edit/own` |
+| --- | --- | --- |
+| Private | Administrator | Administrator |
+| Shared without a password | Anyone with the URL | Administrator |
+| Password-protected | Note password only | Administrator and note password |
+
+Setting a note password turns on sharing and locks the switch. Readers enter the note password directly and can read that note for one hour. To make it private, clear the password. To make it public afterward, turn on **Share**.
 
 ## Changes from upstream
 
 - **Administration.** Password-only sign-in protects editing and the note list. The list sorts by modification time and supports searching and exporting the visible notes on the current page as JSON. Locked notes are skipped.
-- **Storage.** A single `NOTES` KV namespace holds the text and metadata. The old `SHARE` binding, sharing switch and random share links are gone. Existing note keys and note passwords still work when the original salt is retained.
+- **Storage.** A single `NOTES` KV namespace holds the text and metadata. The sharing switch updates note metadata without a separate `SHARE` binding. Existing note keys and note passwords still work when the original salt is retained.
 - **Saving.** Edits save after a short pause. Identical content skips the write. Clearing the editor shows a deletion button and requires confirmation. Empty or malformed saves cannot delete notes.
-- **Request handling.** Private routes check authentication before reading KV. Login and public read requests have separate per-IP rate limits.
+- **Request handling.** Edit and list routes check administrator access before reading KV. Login and public read requests have separate per-IP rate limits.
 - **Build.** The module Worker uses Wrangler 4. CSS, scripts and Markdown dependencies are served through Workers Static Assets. The build uses the npm lockfile and does not load scripts from the upstream branch.
 
 ## Run locally
@@ -61,4 +73,4 @@ npx wrangler deploy --dry-run
 npx wrangler deploy
 ```
 
-The project does not delete the old sharing namespace. KV updates may take time to reach other locations. Removing a password makes the note public again.
+The project does not delete the old sharing namespace. KV updates may take time to reach other locations.

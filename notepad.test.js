@@ -48,14 +48,14 @@ function setup() {
 
 test('未认证、无效分享、登录失败不访问 KV', async () => {
     const { send, calls, env } = setup()
-    for (const url of ['/list', '/note', '/favicon.ico']) {
+    for (const url of ['/list', '/edit/note', '/edit/abc']) {
         assert.equal((await send(url)).status, 401)
     }
-    assert.equal((await send('/note', new URLSearchParams())).status, 401)
+    assert.equal((await send('/edit/note', new URLSearchParams())).status, 401)
     assert.equal((await send('/_admin/login', { passwd: 'bad' })).status, 401)
     assert.equal((await send('/share/' + 'a'.repeat(32))).status, 404)
     env.READ_LIMIT = { limit: async () => ({ success: false }) }
-    assert.equal((await send('/share/note.md')).status, 429)
+    assert.equal((await send('/note')).status, 429)
     delete env.ADMIN_PASSWORD
     assert.equal((await send('/list')).status, 503)
     assert.deepEqual(calls, [])
@@ -66,7 +66,7 @@ test('模板变量未替换时拒绝登录和读取', async () => {
         const { env, send, calls } = setup()
         env[key] = '<' + key + '>'
         assert.equal((await send('/_admin/login', { passwd: env.ADMIN_PASSWORD })).status, 503)
-        assert.equal((await send('/share/own.md')).status, 503)
+        assert.equal((await send('/own')).status, 503)
         assert.deepEqual(calls, [])
     }
 })
@@ -75,12 +75,12 @@ test('空表单、空白、跨站请求和未确认删除都不碰 KV，不存�
     const { send, calls, login } = setup()
     await login()
     for (const input of [{}, { t: '' }, { t: '   ' }]) {
-        assert.equal((await send('/abc', new URLSearchParams(input))).status, 400)
+        assert.equal((await send('/edit/abc', new URLSearchParams(input))).status, 400)
     }
-    assert.equal((await send('/abc/delete', {})).status, 400)
-    assert.equal((await send('/abc/delete', { confirm: true }, false, 'https://other.test')).status, 403)
+    assert.equal((await send('/edit/abc/delete', {})).status, 400)
+    assert.equal((await send('/edit/abc/delete', { confirm: true }, false, 'https://other.test')).status, 403)
     assert.deepEqual(calls, [])
-    await send('/abc/delete', { confirm: true })
+    await send('/edit/abc/delete', { confirm: true })
     assert.deepEqual(calls, ['notes.read'])
 })
 
@@ -90,7 +90,7 @@ test('原始编码键、未知元数据、特殊字符保留，重复内容不�
     const key = encodeURIComponent('笔记')
     env.NOTES.entries.set(key, { value: 'old', metadata: { extra: 42 } })
     const text = '</textarea><script>bad()</script>'
-    for (let i = 0; i < 2; i++) await send('/' + key, new URLSearchParams({ t: text }))
+    for (let i = 0; i < 2; i++) await send('/edit/' + key, new URLSearchParams({ t: text }))
     assert.deepEqual(calls, ['notes.read', 'notes.write', 'notes.read'])
     assert.equal(env.NOTES.entries.get(key).metadata.extra, 42)
     assert.match(await (await send('/' + key)).text(), /&lt;\/textarea&gt;/)
@@ -99,59 +99,81 @@ test('原始编码键、未知元数据、特殊字符保留，重复内容不�
     assert.equal((await send('/list')).status, 401)
 })
 
-test('普通笔记保存后自动公开，无需开启，删除后返回 404', async () => {
-    const { send, login, env, calls } = setup()
+test('新建、编辑、只读、分享、撤销和删除使用同一个原始键', async () => {
+    const { send, login, env } = setup()
     await login()
-    for (const key of ['own', encodeURIComponent('中文 笔记'), 'file.md']) {
-        const path = '/' + key
-        const url = '/share/' + key + '.md'
-        await send(path, new URLSearchParams({ t: '# Heading' }))
-        const start = calls.length
-        const page = await (await send(url, undefined, true)).text()
-        assert.deepEqual(calls.slice(start), ['notes.read'])
-        assert.match(page, /id="preview-md"/)
-        assert.match(page, /# Heading/)
-        assert.doesNotMatch(page, /opt-pw|opt-share/)
-        assert.equal(env.NOTES.entries.get(key).metadata.mode, undefined)
-        assert.equal((await send(path + '/setting', { share: true })).status, 400)
-        await send(path + '/delete', { confirm: true })
-        assert.equal((await send(url, undefined, true)).status, 404)
+    assert.match((await send('/')).headers.get('location'), /^\/edit\/[a-f0-9]{12}$/)
+    for (const key of ['own', encodeURIComponent('中文 笔记'), 'file.md', 'auth']) {
+        const edit = '/edit/' + key
+        const view = '/' + key
+        const guest = () => send(view, undefined, true)
+        assert.equal((await send(edit, undefined, true)).status, 401)
+        assert.equal((await send(edit, new URLSearchParams({ t: '# Heading' }))).status, 200)
+        assert.equal(env.NOTES.entries.get(key).value, '# Heading')
+        const locked = await guest()
+        assert.equal(locked.status, 401)
+        assert.doesNotMatch(await locked.text(), /Heading/)
+        assert.match(await (await send(view)).text(), /id="preview-md"/)
+        assert.equal((await send(edit + '/setting', { share: true })).status, 200)
+        await send(edit, new URLSearchParams({ t: '# Heading 2' }))
+        const publicPage = await (await guest()).text()
+        assert.match(publicPage, /id="preview-md"/)
+        assert.match(publicPage, /Heading 2/)
+        assert.doesNotMatch(publicPage, /opt-pw|opt-share/)
+        assert.equal((await send('/share/' + key + '.md')).status, 404)
+        assert.equal((await send(edit + '/setting', { share: false }, true)).status, 401)
+        await send(edit + '/setting', { share: false })
+        assert.equal((await guest()).status, 401)
+        await send(edit + '/delete', { confirm: true })
+        assert.equal((await guest()).status, 404)
     }
-    env.NOTES.entries.set('old', { value: 'already public', metadata: { share: false } })
-    assert.match(await (await send('/share/old.md', undefined, true)).text(), /already public/)
 })
 
-test('访客输入笔记密码后只能阅读指定笔记，不能编辑或导出', async () => {
+test('旧笔记按已有密码及分享标记读取，无标记默认私有', async () => {
+    const { send, env } = setup()
+    for (const [name, metadata] of [['old', null], ['off', { share: false }], ['public', { share: true }]]) {
+        env.NOTES.entries.set(name, { value: 'original', metadata })
+        assert.equal((await send('/' + name)).status, name === 'public' ? 200 : 401)
+    }
+    env.NOTES.entries.set('locked', { value: 'private-body', metadata: { pw: saltPw('old', env) } })
+    assert.match(await (await send('/locked')).text(), /id="unlock"/)
+    assert.equal((await send('/_read/locked/auth', { passwd: 'old' })).status, 200)
+    assert.match(await (await send('/locked')).text(), /private-body/)
+})
+
+test('设置密码自动分享，读者不能编辑，改密使旧会话失效，清除密码后私有', async () => {
     const { send, env, login } = setup()
-    const url = '/share/abc.md'
-    const metadata = { pw: saltPw('old', env), share: true }
-    env.NOTES.entries.set('abc', { value: 'private-body', metadata })
-    env.NOTES.entries.set('other', { value: 'other-body', metadata })
-    const locked = await (await send(url)).text()
+    const edit = '/edit/abc'
+    const auth = '/_read/abc/auth'
+    await login()
+    await send(edit, new URLSearchParams({ t: 'private-body' }))
+    await send(edit + '/pw', { passwd: 'old' })
+    assert.equal(env.NOTES.entries.get('abc').metadata.share, true)
+    await send('/_admin/logout', {})
+    const locked = await (await send('/abc')).text()
     assert.match(locked, /id="unlock"/)
     assert.doesNotMatch(locked, /private-body/)
-    assert.equal((await send(url + '/auth', { passwd: 'bad' })).status, 403)
-    assert.equal((await send(url + '/auth', { passwd: 'old' })).status, 200)
-    assert.match(await (await send(url)).text(), /private-body/)
-    assert.doesNotMatch(await (await send('/share/other.md')).text(), /other-body/)
-    assert.equal((await send('/list')).status, 401)
-    assert.equal((await send('/abc/export', {})).status, 401)
-    assert.equal((await send('/abc', new URLSearchParams({ t: 'changed' }))).status, 401)
-    await login()
-    assert.equal((await send('/abc/delete', { confirm: true })).status, 403)
-    assert.equal((await send('/abc/export', {})).status, 403)
-    assert.equal((await send('/abc/auth', { passwd: 'old' })).status, 200)
+    assert.equal((await send(auth, { passwd: 'bad' })).status, 403)
+    assert.equal((await send(auth, { passwd: 'old' })).status, 200)
     assert.match(await (await send('/abc')).text(), /private-body/)
-    await send('/abc/pw', { passwd: 'new' })
-    assert.doesNotMatch(await (await send(url)).text(), /private-body/)
-    assert.equal((await send(url + '/auth', { passwd: 'old' })).status, 403)
-    await send('/abc/pw', { passwd: '' })
-    assert.match(await (await send(url, undefined, true)).text(), /private-body/)
+    assert.equal((await send(edit)).status, 401)
+    assert.equal((await send(edit + '/export', {})).status, 401)
+    assert.equal((await send(edit, new URLSearchParams({ t: 'changed' }))).status, 401)
+    await login()
+    assert.equal((await send(edit + '/delete', { confirm: true })).status, 403)
+    assert.equal((await send(edit + '/auth', { passwd: 'old' })).status, 200)
+    assert.equal((await send(edit + '/setting', { share: false })).status, 409)
+    await send(edit + '/pw', { passwd: 'new' })
+    assert.doesNotMatch(await (await send('/abc')).text(), /private-body/)
+    assert.equal((await send(auth, { passwd: 'old' })).status, 403)
+    await send(edit + '/pw', { passwd: '' })
+    assert.equal((await send('/abc', undefined, true)).status, 401)
+    assert.match(await (await send('/abc')).text(), /private-body/)
 })
 
 test('只读解锁限流和跨站拦截均在 KV 查询前执行', async () => {
     const { send, env, calls } = setup()
-    const auth = '/share/abc.md/auth'
+    const auth = '/_read/abc/auth'
     assert.equal((await send(auth, { passwd: 'bad' }, true, 'https://other.test')).status, 403)
     env.LOGIN_LIMIT = { limit: async () => ({ success: false }) }
     assert.equal((await send(auth, { passwd: 'bad' })).status, 429)

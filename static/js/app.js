@@ -2,13 +2,13 @@ const DEFAULT_LANG = 'en'
 const SUPPORTED_LANG = {
     'en': {
         err: 'Error',
-        enpw: 'Enter a new password(Keeping it empty will remove the current password)',
+        enpw: 'Set a password to share with readers. Clear it to make this note private.',
         pwss: 'Password set successfully.',
         pwrs: 'Password removed successfully.',
     },
     'zh': {
         err: '出错了',
-        enpw: '输入新密码（留空可清除当前密码）',
+        enpw: '设置密码将自动凭密码分享，清除密码后仅管理员可读',
         pwss: '密码设置成功！',
         pwrs: '密码清除成功！',
     }
@@ -44,7 +44,8 @@ if (form) {
     form.onsubmit = async event => {
         event.preventDefault()
         try {
-            await post(form.id === 'login' ? '/_admin/login' : path + '/auth', { passwd: $('#password').value })
+            const auth = path.startsWith('/edit/') ? path + '/auth' : '/_read' + path + '/auth'
+            await post(form.id === 'login' ? '/_admin/login' : auth, { passwd: $('#password').value })
             location.reload()
         } catch (error) {
             $('[role=alert]').textContent = error.message
@@ -60,7 +61,7 @@ if ($('#logout')) {
         const skipped = []
         button.disabled = true
         try {
-            for (const link of document.querySelectorAll('tbody tr:not([hidden]) a')) {
+            for (const link of document.querySelectorAll('tbody tr:not([hidden]) td:first-child a')) {
                 try {
                     notes.push(await post(link.pathname + '/export', {}))
                 } catch (error) {
@@ -182,19 +183,55 @@ function edit() {
         })
     }
 
-    $('.opt-pw').onclick = () => {
+    const share = $('.opt-share input')
+    const passwordButton = $('.opt-pw')
+    function updateSharing(locked) {
+        share.disabled = locked
+        if (locked) share.checked = true
+        $('.opt-share').title = locked ? '已设置笔记密码，自动凭密码分享' : ''
+    }
+    updateSharing(share.disabled)
+    passwordButton.onclick = () => {
         const password = prompt(getI18n('enpw'))
         if (password === null) return
+        const passwd = password.trim()
+        if (!passwd && !share.disabled) return
+        const wasLocked = share.disabled
+        passwordButton.disabled = share.disabled = true
         enqueue(async () => {
-            // 新密码生效后再保存待提交的正文，避免先将其公开。
-            await write('/pw', { passwd: password.trim() })
-            $('.opt-pw').textContent = password.trim() ? '修改密码' : '设置密码'
-            alert(getI18n(password.trim() ? 'pwss' : 'pwrs'))
+            try {
+                await write('/pw', { passwd })
+                share.checked = !!passwd
+                updateSharing(!!passwd)
+                passwordButton.textContent = passwd ? '修改密码' : '设置密码'
+                alert(getI18n(passwd ? 'pwss' : 'pwrs'))
+            } catch (error) {
+                updateSharing(wasLocked)
+                throw error
+            } finally {
+                passwordButton.disabled = false
+            }
         })
     }
     $('#share-link').onclick = () => {
-        $('.share-modal input').value = location.origin + '/share' + path + '.md'
+        $('.share-modal input').value = location.origin + path.slice('/edit'.length)
         modal.style.display = 'block'
+    }
+    share.onchange = () => {
+        const checked = share.checked
+        passwordButton.disabled = share.disabled = true
+        enqueue(async () => {
+            try {
+                if (checked) await flush()
+                await write('/setting', { share: checked })
+                status.textContent = checked ? '已公开' : '仅管理员'
+            } catch (error) {
+                share.checked = !checked
+                throw error
+            } finally {
+                passwordButton.disabled = share.disabled = false
+            }
+        })
     }
     const toggle = $('.opt-mode input')
     toggle.onchange = () => {
